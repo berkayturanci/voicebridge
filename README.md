@@ -406,7 +406,6 @@ Details in [docs/security.md](docs/security.md).
 - [docs/mac-desktop-host.md](docs/mac-desktop-host.md) — Mac DMG install, Tailscale, and QR pairing setup.
 - [docs/windows-desktop-host.md](docs/windows-desktop-host.md) — Windows installer, Tailscale, and QR pairing setup.
 - [docs/store-publishing-runbook.md](docs/store-publishing-runbook.md) — App Store / Google Play beta and production release checklist.
-- [docs/launch-checklist.md](docs/launch-checklist.md) — positioning, repo settings, lists and posts for getting VoiceBridge found.
 - [CONTRIBUTING.md](CONTRIBUTING.md) — dev setup, tests, and how to add an agent.
 - [CHANGELOG.md](CHANGELOG.md) — release notes.
 
