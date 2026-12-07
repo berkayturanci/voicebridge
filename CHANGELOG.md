@@ -5,6 +5,8 @@ All notable changes to voicebridge are documented here. This project adheres to
 
 ## [Unreleased]
 
+## [0.8.2] - 2026-12-07
+
 ### Added
 - **Voice mode (spoken answers)**: per-session `voiceMode` (on by default for
   voice sessions) asks the agent to answer like a phone call. Claude receives
@@ -42,23 +44,6 @@ All notable changes to voicebridge are documented here. This project adheres to
   filtered `speech`, final summaries, and progress / approval /
   background-session notices (queued so they never overlap). Older bridges
   keep the app's own read-the-lead behaviour.
-
-### Fixed
-- `POST /api/sessions/:id` with `claudeSessionId` / `agentSessionId` no longer
-  throws (missing `sanitizeSessionId` import).
-
-### Changed
-- **App**: migrated from `package:flutter/material.dart` (deprecated in
-  Flutter 3.50) to `package:material_ui`. The app now needs Flutter 3.47+ /
-  Dart 3.13+, and CI builds it on current stable again instead of a pinned
-  3.47.6.
-- **App (Android)**: Gradle wrapper 9.1.0 → 9.5.0, Android Gradle Plugin
-  9.0.1 → 9.3.1 and Kotlin 2.3.20 → 2.4.20, the versions Flutter 3.50's
-  template uses (it rejects Gradle < 9.3.1 and AGP < 9.1.1).
-
-## [0.8.2] - 2026-08-16
-
-### Added
 - **Full-Duplex WebSocket Live Session Sync (`/ws`)**: Multi-device pub/sub hub broadcasting turns, streaming deltas, tool activities, approvals, and session lifecycle events in real-time.
 - **Aider & Google Gemini CLI Adapters**: Added support for Aider (`aider`, with `code`, `architect`, `ask`, `auto` modes) and Google Gemini CLI (`gemini`, with `default`, `yolo`, `sandbox` modes) with conversation continuity.
 - **Interactive Tool Approval Cards**: Added `src/services/approvals.js` and REST/WebSocket approval endpoints (`/api/approvals`), rendering live Approve/Reject prompt cards in chat and Talking Mode.
@@ -70,8 +55,22 @@ All notable changes to voicebridge are documented here. This project adheres to
 - **Modular Architecture (`src/`)**: Decomposed monolithic `server.js` into modular subsystems (`src/adapters/`, `src/runners/`, `src/services/`, `src/routes/`).
 
 ### Changed
+- **App**: migrated from `package:flutter/material.dart` (deprecated in
+  Flutter 3.50) to `package:material_ui`. The app now needs Flutter 3.47+ /
+  Dart 3.13+, and CI builds it on current stable again instead of a pinned
+  3.47.6.
+- **App (Android)**: Gradle wrapper 9.1.0 → 9.5.0, Android Gradle Plugin
+  9.0.1 → 9.3.1 and Kotlin 2.3.20 → 2.4.20, the versions Flutter 3.50's
+  template uses (it rejects Gradle < 9.3.1 and AGP < 9.1.1).
 - English default strings standardized across all modes, dialogs, and push notifications.
 - Reconnection resilience enhanced with `online` and `visibilitychange` listeners and 25s keepalive ping.
+
+### Fixed
+- `POST /api/sessions/:id` with `claudeSessionId` / `agentSessionId` no longer
+  throws (missing `sanitizeSessionId` import).
+- **Desktop packages**: the Mac DMG and Windows installer now bundle the
+  desktop `lib/` helpers and the bridge's `src/` modules and `package.json`.
+  Builds made since the bridge was split into `src/` were missing them.
 
 ## [0.8.1] - 2026-07-16
 

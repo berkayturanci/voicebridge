@@ -101,15 +101,15 @@ validated in CI.
 
 Download the Apple Silicon DMG:
 
-https://github.com/berkayturanci/voicebridge/releases/download/v0.8.1/voicebridge-0.2.1-arm64.dmg
+https://github.com/berkayturanci/voicebridge/releases/download/v0.8.2/voicebridge-0.2.2-arm64.dmg
 
 Or download the Windows x64 preview installer:
 
-https://github.com/berkayturanci/voicebridge/releases/download/v0.8.1/voicebridge-0.2.1-x64-setup.exe
+https://github.com/berkayturanci/voicebridge/releases/download/v0.8.2/voicebridge-0.2.2-x64-setup.exe
 
 Release checksums are published at:
 
-https://github.com/berkayturanci/voicebridge/releases/download/v0.8.1/checksums.txt
+https://github.com/berkayturanci/voicebridge/releases/download/v0.8.2/checksums.txt
 
 Open it, choose your project folder and agent, set your Tailscale HTTPS URL,
 then scan the pairing QR from the iOS/Android app. The Network panel prepares

@@ -281,4 +281,4 @@ if (require.main === module) {
   console.log(`Windows unpacked app OK: ${verifiedDir}`);
 }
 
-module.exports = { findAppDir, requiredLibFiles, verifyWinUnpacked };
+module.exports = { findAppDir, requiredLibFiles, verifyAsarArchive, verifyWinUnpacked };
