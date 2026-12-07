@@ -4,8 +4,10 @@ const { execFileSync, spawnSync } = require("node:child_process");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const { verifyMacBundle } = require("./verify-mac-bundle");
 
-const dmgPath = process.argv[2] || path.join("dist", "voicebridge-0.2.0-arm64.dmg");
+const pkg = require("../package.json");
+const dmgPath = process.argv[2] || path.join("dist", `voicebridge-${pkg.version}-arm64.dmg`);
 const resolvedDmg = path.resolve(dmgPath);
 
 function run(command, args, opts = {}) {
@@ -57,12 +59,7 @@ try {
   if (!fs.existsSync(executablePath)) {
     throw new Error(`Missing app executable: ${executablePath}`);
   }
-  if (!fs.existsSync(path.join(appPath, "Contents", "Resources", "bridge", "server.js"))) {
-    throw new Error("Bundled bridge server.js is missing.");
-  }
-  if (!fs.existsSync(path.join(appPath, "Contents", "Resources", "bridge", "public"))) {
-    throw new Error("Bundled bridge public/ assets are missing.");
-  }
+  verifyMacBundle(appPath);
 
   must("codesign", ["--verify", "--deep", "--strict", appPath], "App codesign verification failed.");
   must("spctl", ["--assess", "--type", "execute", "--verbose", appPath], "Gatekeeper app assessment failed.");

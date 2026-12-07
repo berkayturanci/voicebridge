@@ -4,6 +4,7 @@ const { execFileSync, spawnSync } = require("node:child_process");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const { verifyMacBundle } = require("./verify-mac-bundle");
 
 const pkg = require("../package.json");
 const appPath = path.resolve("dist", "mac-arm64", "voicebridge.app");
@@ -56,12 +57,7 @@ function verifyDmg() {
     if (!fs.existsSync(executablePath)) {
       throw new Error(`Missing app executable: ${executablePath}`);
     }
-    if (!fs.existsSync(path.join(mountedApp, "Contents", "Resources", "bridge", "server.js"))) {
-      throw new Error("Bundled bridge server.js is missing.");
-    }
-    if (!fs.existsSync(path.join(mountedApp, "Contents", "Resources", "bridge", "public"))) {
-      throw new Error("Bundled bridge public/ assets are missing.");
-    }
+    verifyMacBundle(mountedApp);
 
     capture("codesign", ["--verify", "--deep", "--strict", mountedApp], "App ad-hoc codesign verification failed.");
     console.log(`Mac preview artifact OK: voicebridge.app ${version}`);
