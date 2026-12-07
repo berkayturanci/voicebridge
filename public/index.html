@@ -293,6 +293,7 @@
       <label class="opt">Hands-free <span class="switch"><input type="checkbox" id="handsfree" /><span class="slider"></span></span></label>
       <label class="opt">Voice alert <span class="switch"><input type="checkbox" id="cues" /><span class="slider"></span></span></label>
       <label class="opt">Brief voice <span class="switch"><input type="checkbox" id="voice" /><span class="slider"></span></span></label>
+      <label class="opt" title="A small model routes what you say: stop, status, other sessions, confirmations">Voice agent <span class="switch"><input type="checkbox" id="voiceAgent" /><span class="slider"></span></span></label>
       <label class="opt">Notifications <span class="switch"><input type="checkbox" id="notify" /><span class="slider"></span></span></label>
       <label class="opt">Voice <select id="ttsVoice"></select></label>
       <label class="opt">Rate <input type="range" id="rate" min="0.6" max="1.6" step="0.1" /></label>
@@ -775,6 +776,24 @@
       if (sentence) { speakQueue.push(sentence); drainSpeak(); }
     }
   }
+  // Is the user's mic open right now (push-to-talk, whisper recording or talking mode listening)?
+  function userSpeaking() {
+    return !!recognizing || (talking && talkOrb.classList.contains("listening"));
+  }
+  function speakWhenQuiet(text) {
+    if (!userSpeaking()) return feedSpeech(text);
+    const t = setInterval(() => { if (!userSpeaking()) { clearInterval(t); feedSpeech(text); } }, 300);
+  }
+  // Tell the bridge when the mic opens/closes so the narrator never talks over the user.
+  let lastListening = false, lastListeningSent = 0;
+  setInterval(() => {
+    const now = userSpeaking();
+    // Send on change, and re-send every 20 s while open (the server flag expires after 60 s).
+    if (now !== lastListening || (now && Date.now() - lastListeningSent > 20000)) {
+      sendSync({ type: "listening", active: now });
+      lastListening = now; lastListeningSent = Date.now();
+    }
+  }, 1000);
   function flushSpeech() {
     const rest = cleanForSpeech(speakBuf); speakBuf = "";
     if (rest) { speakQueue.push(rest); drainSpeak(); }
@@ -792,16 +811,21 @@
 
   // ---------- Ask the agent and stream the reply ----------
   async function ask(sessionId, text) {
-    const st = S.get(sessionId); if (!st || st.turn.busy) return;
+    // With the voice agent on you may talk while a turn runs ("stop, add X, then continue").
+    const st = S.get(sessionId); if (!st || (st.turn.busy && !(voiceAgentOn() && st.meta.voice))) return;
     st.turn.busy = true; st.turn.stopped = false; st.turn.abort = new AbortController();
     if (sessionId === activeId) { refreshMic(); setStatus("Thinking…"); speakBuf = ""; speakQueue.length = 0; }
     const bubble = addMsg(sessionId, "", "claude"); let full = "";
     try {
       const r = await fetch("/api/ask", {
         method: "POST", headers: authHeaders({ "Content-Type": "application/json" }),
-        body: JSON.stringify({ text, sessionId, mode: st.meta.mode, voice: !!st.meta.voice }), signal: st.turn.abort.signal,
+        body: JSON.stringify({ text, sessionId, mode: st.meta.mode, voice: !!st.meta.voice, voiceAgent: voiceAgentOn() }), signal: st.turn.abort.signal,
       });
       if (r.status === 401) { ensureToken(true); throw new Error("Invalid token — sign in again."); }
+      // Newer bridges send `speech` events (markdown/code stripped server-side);
+      // speak those and only render `delta`. Older bridges: speak deltas.
+      const serverSpeech = r.headers.get("X-VB-Speech") === "1";
+      const serverNarrator = r.headers.get("X-VB-Narrator") === "1";
       const reader = r.body.getReader(); const dec = new TextDecoder(); let buf = "";
       for (;;) {
         const { value, done } = await reader.read();
@@ -817,13 +841,23 @@
             full += ev.text; bubble.textContent = full;
             if (sessionId === activeId) {
               if (pinned) st.logEl.scrollTop = st.logEl.scrollHeight; else updateJump();
-              setStatus("Replying… (tap ⏹ to stop)"); feedSpeech(ev.text);
+              setStatus("Replying… (tap ⏹ to stop)"); if (!serverSpeech) feedSpeech(ev.text);
+            }
+          } else if (ev.type === "speech") {
+            if (sessionId === activeId && ev.text) feedSpeech(ev.text + "\n");
+          } else if (ev.type === "narration") {
+            // Spoken summaries from the bridge's narrator. Progress updates are
+            // dropped (not queued) while the user is talking; final summaries
+            // and approval notices wait until the mic closes.
+            if (sessionId === activeId && ev.text) {
+              if (ev.kind === "progress") { if (!userSpeaking()) { setStatus("🔊 " + ev.text); feedSpeech(ev.text + "\n"); } }
+              else speakWhenQuiet(ev.text + "\n");
             }
           } else if (ev.type === "activity") {
             addMsg(sessionId, "⚙︎ " + ev.text, "act");
           } else if (ev.type === "approval_request") {
             renderApprovalCard(sessionId, ev);
-            if (talking) {
+            if (talking && !serverNarrator) {
               const notice = "Approval required for " + (ev.tool || "tool") + ". Please confirm on screen.";
               feedSpeech(notice);
             }
@@ -997,6 +1031,9 @@
       st.turn.busy = false;
       st._remoteBubble = null; st._remoteText = "";
       if (msg.sessionId === activeId) { refreshMic(); setStatus(""); }
+    } else if (msg.type === "narration" && msg.kind === "background" && msg.text) {
+      // Another session (sent there by the voice agent) needs approval or finished.
+      if (msg.sessionId === activeId) { addMsg(msg.sessionId, "🔊 " + msg.text, "sys"); speakWhenQuiet(msg.text + "\n"); }
     } else if (msg.type === "approval_request" && msg.sessionId) {
       const existing = document.getElementById("appr_" + msg.id);
       if (!existing) renderApprovalCard(msg.sessionId, msg);
@@ -1511,11 +1548,13 @@
     orbMeterStop();
     talkTurn(text);
   }
+  let talkGen = 0;
   async function talkTurn(text) {
+    const my = ++talkGen; // a newer utterance (voice agent barge-in) owns the talk loop
     setTalkState("thinking", "Thinking…"); talkHeard.textContent = text;
     addMsg(activeId, text, "me");
     const reply = await ask(activeId, text);
-    if (!talking) return;
+    if (!talking || my !== talkGen) return;
     // empty reply (e.g. Antigravity flakiness): say so out loud instead of silently re-listening
     if (!reply || !reply.trim()) { feedSpeech("No reply received, could you say that again?"); flushSpeech(); }
     setTalkState("speaking", "Speaking… (tap to interrupt)");
@@ -1539,6 +1578,8 @@
   talkOrb.addEventListener("click", () => {
     if (!talking) return;
     if (talkMuted) { setTalkMuted(false); return; } // tap the muted orb to resume listening
+    // Voice agent on: tap while the agent works to talk to it ("stop", "what's the status", …).
+    if (voiceAgentOn() && talkOrb.classList.contains("thinking") && !speaking) { startTalkListen(); return; }
     if (!speaking && !talkOrb.classList.contains("speaking") && !talkOrb.classList.contains("thinking")) return;
     if ("speechSynthesis" in window) window.speechSynthesis.cancel();
     speakQueue.length = 0; speakBuf = ""; speaking = false;
@@ -1719,6 +1760,10 @@
   talkSilenceInput.addEventListener("change", () => { prefs.talkSilence = parseFloat(talkSilenceInput.value) || 1.3; savePrefs(); });
   handsfree.addEventListener("change", () => { prefs.handsfree = handsfree.checked; savePrefs(); if (!handsfree.checked && !talking) stopBrowserSTT(); });
   cuesChk.addEventListener("change", () => { prefs.cues = cuesChk.checked; savePrefs(); if (cuesChk.checked) { ensureAudio(); cue("done"); } });
+  const voiceAgentChk = $("voiceAgent");
+  function voiceAgentOn() { return typeof prefs.voiceAgent === "boolean" ? prefs.voiceAgent : !!(CONFIG && CONFIG.voiceAgentDefault); }
+  voiceAgentChk.checked = voiceAgentOn();
+  voiceAgentChk.addEventListener("change", () => { prefs.voiceAgent = voiceAgentChk.checked; savePrefs(); });
   voiceChk.addEventListener("change", () => { const st = active(); if (st) st.meta.voice = voiceChk.checked; prefs.voice = voiceChk.checked; savePrefs(); });
   notifyChk.addEventListener("change", () => {
     prefs.notify = notifyChk.checked; savePrefs();
@@ -1922,6 +1967,7 @@
       try { CONFIG = Object.assign({}, CONFIG, await (await fetch("/api/config", { headers: authHeaders() })).json()); } catch (_) {}
     }
     (CONFIG.agents || []).forEach((a) => { agentById[a.id] = a; });
+    voiceAgentChk.checked = voiceAgentOn();
     if (CONFIG.sttMode === "browser" && !SR) { micBtn.classList.add("na"); setStatus(noVoiceMsg()); }
     if (CONFIG.sttMode === "whisper-stream" && streamVoiceMsg()) { micBtn.classList.add("na"); setStatus(streamVoiceMsg()); }
     if (CONFIG.sttMode === "whisper") { handsfree.disabled = true; handsfree.closest("label").style.opacity = .4; }

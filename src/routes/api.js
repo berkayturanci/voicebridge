@@ -31,6 +31,7 @@ const {
   readTranscriptTurns,
   findJsonlByContent,
   turnFromTranscriptLine,
+  sanitizeSessionId,
 } = sessionsService;
 const { commandGroupsForAgent } = require("../services/commands");
 const { pushEnabled, pushSubs } = require("../services/push");
@@ -38,9 +39,33 @@ const approvalsService = require("../services/approvals");
 const { getPendingApprovals, resolveApproval } = approvalsService;
 const hub = require("../services/hub");
 const { transcribe } = require("../services/stt");
+const { normalizeVoiceMode } = require("../services/voice-style");
+const { toSpeakable } = require("../services/speech-filter");
+const narrator = require("../services/narrator");
+const summarizer = require("../services/summarizer");
 const { clearSessionApprovals } = require("../services/approvals");
 const { getRepoStatus, getFileDiff } = require("../services/git");
-const { streamAsk, proxyCloudBrowse } = require("../runners");
+const runners = require("../runners");
+const { streamAsk, proxyCloudBrowse } = runners;
+const voiceAgent = require("../services/voice-agent");
+const turns = require("../services/turns");
+
+// What the voice agent may do, bound to this bridge's sessions and runners.
+const voiceAgentDeps = {
+  listSessions: () => Array.from(sessions.values()),
+  getSession: (id) => sessions.get(id) || null,
+  complete: (args) => summarizer.complete(args),
+  streamAsk: (s, text, res) => streamAsk(s, text, res),
+  stopTurn: (id) => turns.stop(id),
+  isBusy: (id) => turns.isBusy(id),
+  turnInfo: (id) => turns.info(id),
+  createSink: (onEvent) => turns.createSink(onEvent),
+  broadcast: (sessionId, ev) => hub.broadcast(sessionId, Object.assign({ sessionId }, ev)),
+  streamHeaders: (s, extra) => runners.streamHeaders(s, extra),
+  rawEmitter: (s, res) => runners.rawEmitter(s, res),
+  emitFullAnswer: (s, emit) => runners.emitFullAnswer(s, emit),
+  logger: console,
+};
 const { killTmux, ensureTmuxAgent, tmuxName, tmuxHas, tmuxCapture, tmuxRun, sleepMs } = require("../runners/tmux");
 const { killLive } = require("../runners/live");
 const { send, sendJson, authorized, readBody } = require("./http-helpers");
@@ -103,6 +128,7 @@ function handleRequest(req, res) {
         modes: Object.keys(AGENTS[id].modes).map((m) => ({ id: m, label: AGENTS[id].modes[m].label })),
       })),
       runners: ["local"].concat((process.env.CLOUD_RUNNER_URL || "") ? ["cloud"] : []),
+      voiceAgentDefault: /^(1|true|on|yes)$/i.test(String(process.env.VOICE_AGENT || "")),
     };
     if (isAuth) {
       data.defaultProjectDir = DEFAULT_PROJECT_DIR;
@@ -114,6 +140,29 @@ function handleRequest(req, res) {
 
   if (urlPath.startsWith("/api/")) {
     if (!authorized(req)) return sendJson(res, 401, { error: "Unauthorized" });
+
+    if (req.method === "GET" && urlPath === "/api/narrator") {
+      return sendJson(res, 200, {
+        narrator: narrator.narratorConfig(),
+        summarizer: summarizer.status(),
+        listening: narrator.isListening(),
+      });
+    }
+
+    if (req.method === "POST" && urlPath === "/api/listening") {
+      return readBody(req, 4 * 1024, (e, body) => {
+        if (e) return onBodyError(res, e);
+        let data = {}; try { data = JSON.parse(body.toString("utf8") || "{}"); } catch (_) {}
+        narrator.setListening(data.active === true);
+        return sendJson(res, 200, { ok: true, listening: narrator.isListening() });
+      });
+    }
+
+    if (req.method === "GET" && /^\/api\/sessions\/[^/]+\/last-reply$/.test(urlPath)) {
+      const s = sessions.get(urlPath.split("/")[3]);
+      if (!s) return sendJson(res, 404, { error: "Not found" });
+      return sendJson(res, 200, { lastReply: s.lastReply || null });
+    }
 
     if (req.method === "GET" && urlPath === "/api/mobile-state") {
       return sendJson(res, 200, publicMobileState());
@@ -237,6 +286,7 @@ function handleRequest(req, res) {
         if (typeof data.name === "string" && data.name.trim()) s.name = data.name.trim();
         if (data.mode && AGENTS[s.agent].modes[data.mode]) s.mode = data.mode;
         if (typeof data.voice === "boolean") s.voice = data.voice;
+        if ("voiceMode" in data) s.voiceMode = normalizeVoiceMode(data.voiceMode);
         if (typeof data.claudeSessionId === "string") {
           s.claudeSessionId = sanitizeSessionId(data.claudeSessionId);
           s.started = false;
@@ -264,9 +314,17 @@ function handleRequest(req, res) {
         if (data.reset) session.started = false;
         if (data.mode && AGENTS[session.agent].modes[data.mode]) session.mode = data.mode;
         if (typeof data.voice === "boolean") session.voice = data.voice;
+        if ("voiceMode" in data) session.voiceMode = normalizeVoiceMode(data.voiceMode);
         if (typeof data.model === "string" && data.model.trim()) session.model = data.model.trim();
         inflight++;
         res.on("close", () => { inflight = Math.max(0, inflight - 1); });
+        // Voice agent (Stage 3): routes the utterance (stop / status / other
+        // sessions / confirmations). Off, or no usable plan → straight to the session.
+        if (voiceAgent.enabledFor(session, data.voiceAgent) && !/^\s*\//.test(text) && !narrator.isReadFullCommand(text)) {
+          return voiceAgent.handle({ text, active: session, res, deps: voiceAgentDeps })
+            .then((handled) => { if (!handled && !res.headersSent) streamAsk(session, text, res); })
+            .catch(() => { if (!res.headersSent) streamAsk(session, text, res); else { try { res.end(); } catch (_) {} } });
+        }
         streamAsk(session, text, res);
       });
     }
@@ -275,7 +333,9 @@ function handleRequest(req, res) {
       return readBody(req, 64 * 1024, (e, body) => {
         if (e) return onBodyError(res, e);
         let data = {}; try { data = JSON.parse((body || "").toString("utf8") || "{}"); } catch (_) {}
-        const text = (typeof data.text === "string" ? data.text : "").trim();
+        const given = (typeof data.text === "string" ? data.text : "").trim();
+        // Strip markdown/code/links before synthesis unless the caller opts out.
+        const text = data.raw === true ? given : toSpeakable(given);
         if (!text) return sendJson(res, 400, { error: "Empty text" });
         const bin = process.env.PIPER_BIN || path.join(os.homedir(), ".local/bin/piper");
         const model = process.env.PIPER_VOICE || "tr_TR-dfki-medium";

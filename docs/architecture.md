@@ -35,6 +35,12 @@ src/
 │   ├── git.js              # Git status & unified diff generator with path sanitization
 │   ├── stt.js              # Whisper batch STT and real-time streaming proxy (/api/stt-stream)
 │   ├── commands.js         # Project npm scripts & slash command discovery
+│   ├── voice-style.js      # Per-session voice mode & spoken-style instruction per agent
+│   ├── speech-filter.js    # Markdown/code → speakable text (one-shot and streaming)
+│   ├── narrator.js         # Per-turn voice pipeline: progress/final/approval narration, "read the full answer"
+│   ├── summarizer.js       # Provider-neutral short-summary client (Anthropic, OpenAI-compatible, Ollama)
+│   ├── voice-agent.js      # Voice router: plans send/stop/status/read/list tool calls, spoken confirmations
+│   ├── turns.js            # Running-turn registry (busy, last activity, stop)
 │   └── push.js             # Web Push notifications
 └── routes/                 # HTTP & WebSocket route handlers
     ├── api.js              # REST API endpoint dispatcher
@@ -70,6 +76,10 @@ The WebSocket Session Hub (`src/services/hub.js`) provides full-duplex live stat
 - **Event Protocol**:
   - `turn_start`: `{ type: "turn_start", sessionId, prompt }`
   - `delta`: `{ type: "delta", sessionId, text }`
+  - `router`: `{ type: "router", sessionId, actions: [{ tool, sessionId?, text? }], confirmed?, pending? }` — the voice agent's plan for this utterance
+  - `narration`: `{ type: "narration", sessionId, kind: "progress"|"final"|"approval"|"background", text, ms?, fromSessionId? }` — spoken summaries from the narrator; `background` relays another session's approval/result to the session you are on
+  - `tool_result`: `{ type: "tool_result", sessionId, id?, error }` — a Claude tool call finished (used by the narrator)
+  - `speech`: `{ type: "speech", sessionId, text }` — speakable form of the reply (code/markdown/links stripped, sentence-cut); see [configuration](configuration.md#speech-filter)
   - `activity`: `{ type: "activity", sessionId, tool, text }`
   - `done`: `{ type: "done", sessionId }`
   - `error`: `{ type: "error", sessionId, error }`
@@ -118,6 +128,9 @@ When `STT_MODE=whisper-stream` is enabled, the browser captures audio in 250ms c
 | `GET /api/mobile-state` | Desktop host heartbeat status. |
 | `POST /api/mobile-seen` | Mobile client activity heartbeat. |
 | `GET /api/ollama/models` | List models from the local Ollama instance. |
+| `GET /api/narrator` | Narrator settings, summarizer status, listening flag. |
+| `POST /api/listening` | `{ active }` — the user's mic is open; the narrator holds progress updates. |
+| `GET /api/sessions/:id/last-reply` | The session's last full reply (and its spoken summary). |
 | `GET /api/push/key` | Get VAPID public key and push status. |
 | `POST /api/push/subscribe`| Register Web Push subscription. |
 | `WS /ws` | Full-duplex live session synchronization hub. |

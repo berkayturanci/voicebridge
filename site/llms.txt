@@ -1,9 +1,11 @@
 # VoiceBridge
 
-> VoiceBridge gives coding agents a hands-free voice interface. Talk to Claude
-> Code, Codex, Antigravity, Ollama, Aider, and Google Gemini CLI from your phone — dictate prompts and hear
-> responses without touching the keyboard. Free and source-available, with no
-> dependency on ElevenLabs or other paid speech services.
+> VoiceBridge is voice mode for coding agents, from your phone. Talk to Claude
+> Code, Codex, Antigravity, Ollama, Aider, and Google Gemini CLI while away from
+> the desk: hear spoken progress updates while the agent works, a short spoken
+> summary when it finishes, and stop, redirect or approve it by voice. Free for
+> noncommercial use, with no dependency on ElevenLabs or other paid speech
+> services.
 
 ## Site
 
@@ -20,6 +22,7 @@
 
 ## Key concepts
 
+- Voice mode from your phone: phone-call style spoken answers, a narrator with progress updates every 30 seconds and short final summaries, and an optional voice agent that routes, stops and redirects sessions by name
 - Hands-free control: dictate to and listen to coding agents by voice
 - Multi-agent: works with Claude Code, Codex, Antigravity, Ollama, Aider, and Gemini CLI
 - Full-duplex WebSocket live sync: multi-device synchronization over `/ws`

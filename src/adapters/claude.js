@@ -48,7 +48,11 @@ function parseClaudeEvents(line) {
   if (obj.type === "assistant" && obj.message && Array.isArray(obj.message.content)) {
     for (const b of obj.message.content) {
       if (b && b.type === "text" && b.text) out.push({ type: "delta", text: b.text });
-      else if (b && b.type === "tool_use") out.push({ type: "activity", text: toolLabel(b) });
+      else if (b && b.type === "tool_use") {
+        const ev = { type: "activity", text: toolLabel(b), tool: b.name || "tool" };
+        if (b.id) ev.id = b.id;
+        out.push(ev);
+      }
       else if (b && (b.type === "approval_request" || b.type === "permission_request")) {
         out.push({
           type: "approval_request",
@@ -57,6 +61,17 @@ function parseClaudeEvents(line) {
           details: b.details || (b.input && JSON.stringify(b.input)) || "",
           description: b.description || toolLabel(b),
         });
+      }
+    }
+  }
+  // Tool results come back as user messages; surface failures so the
+  // narrator can say "the tests failed" without parsing their output.
+  if (obj.type === "user" && obj.message && Array.isArray(obj.message.content)) {
+    for (const b of obj.message.content) {
+      if (b && b.type === "tool_result") {
+        const ev = { type: "tool_result", error: b.is_error === true };
+        if (b.tool_use_id) ev.id = b.tool_use_id;
+        out.push(ev);
       }
     }
   }
@@ -71,14 +86,16 @@ const claudeAdapter = {
   supportsContinue: true,
   stream: "ndjson",
   live: true,
+  systemPrompt: "flag", // voice style goes in via --append-system-prompt
   defaultMode: "ask",
   modes: {
     ask: { label: "Ask for approval", args: [] },
     autoEdit: { label: "Approve edits", args: ["--permission-mode", "acceptEdits"] },
     full: { label: "Fully autonomous", args: ["--dangerously-skip-permissions"] },
   },
-  command(prompt, { cont, resume, modeArgs } = {}) {
+  command(prompt, { cont, resume, modeArgs, systemPrompt } = {}) {
     const argv = [...(modeArgs || [])];
+    if (systemPrompt) argv.push("--append-system-prompt", systemPrompt);
     if (resume) argv.push("--resume", resume);
     else if (cont) argv.push("--continue");
     argv.push("--output-format", "stream-json", "--verbose", "-p", prompt);

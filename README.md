@@ -1,29 +1,75 @@
 <p align="center">
-  <img src="docs/hero.svg" alt="voicebridge — hands-free, two-way voice for your coding agent, from your phone" width="100%" />
+  <img src="docs/hero.svg" alt="VoiceBridge — voice mode for your coding agent, from your phone" width="100%" />
 </p>
 
-# voicebridge
+# VoiceBridge — voice mode for your coding agent, from your phone
 
 [![CI](https://github.com/berkayturanci/voicebridge/actions/workflows/ci.yml/badge.svg)](https://github.com/berkayturanci/voicebridge/actions/workflows/ci.yml)
 [![Node ≥ 18](https://img.shields.io/badge/node-%E2%89%A518-3fb950)](package.json)
 [![License: PolyForm Noncommercial 1.0.0](https://img.shields.io/badge/license-PolyForm%20Noncommercial%201.0.0-1f6feb)](LICENSE)
 [![Agents: Claude · Codex · Antigravity · Ollama · Aider · Gemini](https://img.shields.io/badge/agents-Claude%20%C2%B7%20Codex%20%C2%B7%20Antigravity%20%C2%B7%20Ollama%20%C2%B7%20Aider%20%C2%B7%20Gemini-8b949e)](#agents-sessions--modes)
 
-**Hands-free, two-way voice for your coding agent from your phone — free, source-available, no ElevenLabs.**
+**Talk to Claude Code, Codex, Gemini CLI, Ollama and more from your phone.
+Hear what the agent is doing while it works, get a short spoken summary when it
+finishes, and stop, redirect or approve it, all without going back to your desk.**
+
+Free for noncommercial use. Your voice never goes through ElevenLabs or another
+paid voice service.
+
+**Good for:**
+
+- a walk or the treadmill while a long refactor runs
+- cooking or doing the dishes while the tests run
+- being away from your desk when the agent stops to ask for approval
+- giving your eyes a break after a day at the screen
+
+## What it sounds like
+
+> **You:** "Run the tests in api and fix whatever fails."
+>
+> **VoiceBridge:** "Sent to api."
+>
+> *(30 seconds later)* "Running the test suite. Two failures in the auth tests."
+>
+> **You:** "Stop. Add input validation first, then continue."
+>
+> *(a few minutes later)* "api finished: validation added and all tests pass."
+>
+> **You:** "Read the full answer."
+
+The chat on your phone always shows the full reply, with code and diffs. Only
+what you *hear* is shortened. Routing by session name and "stop, then
+continue" need the **voice agent** switch on (`VOICE_AGENT=1`). See [Voice mode](#voice-mode-spoken-answers) and
+[Narrator](#narrator-progress-updates--spoken-summaries).
+
+## Why VoiceBridge
+
+Most voice modes for coding agents are built for sitting at the computer.
+VoiceBridge is built for when you are **away from it**.
+
+| | VoiceBridge | A typical voice mode at the desk |
+| --- | --- | --- |
+| Where you talk | Your phone, wherever you have Tailscale | The computer's microphone |
+| Agents | Claude Code, Codex, Antigravity, Ollama, Aider, Gemini CLI | Usually one agent or app |
+| Sessions | Several in parallel; say a session's name to route to it | The conversation you are in |
+
+On top of that: spoken progress every 30 seconds, a short summary at the end,
+a spoken read-back before commits, pushes and deletions, and one-tap tool
+approvals. Speech recognition runs in your phone's browser or your own Whisper;
+summaries come from the `claude` CLI you are already logged in with, or your
+own Ollama.
 
 **v0.8.2:** Download the Mac host app DMG or Windows preview installer, choose
 one workspace, start the bridge, verify Tailscale, and pair the native mobile
 app by scanning the desktop QR code. Mac and Windows desktop preview builds are
 validated in CI.
 
-You speak **or type** on your phone, a coding agent (running on your Mac,
-Windows PC, or Linux box) does the work, and the reply streams back as chat
-**and** spoken audio — like a phone call with your agent, with a keyboard when
-you want one.
-
-<p align="center"><img src="docs/demo.svg" alt="voicebridge phone UI — a chat with an agent, with a text box and a mic" width="300" /></p>
+<p align="center"><img src="docs/demo.svg" alt="VoiceBridge phone UI — a chat with an agent, with a text box and a mic" width="300" /></p>
 <p align="center"><em>Type or speak; the agent replies in chat and aloud.</em></p>
 
+## Features
+
+- 🗣️ **Voice layer** — spoken answers in phone-call style, a **narrator** that gives progress updates and short summaries, and an optional **voice agent** that routes, stops and redirects sessions by voice ([details](#voice-mode-spoken-answers)).
 - 🤖 **6 supported agents** — **Claude Code**, **Codex**, **Antigravity**, **Ollama** (fully local), **Aider**, and **Google Gemini CLI**, selectable per session with autonomy modes.
 - 🔄 **Full-duplex WebSocket live sync (`/ws`)** — connect multiple devices (phones, tablets, laptops) simultaneously; live turn streaming, approvals, and session updates sync across all connected clients in real-time.
 - ⚡ **Interactive tool approvals** — in interactive/safe modes, approval cards pop up in the chat and Talking Mode with one-tap Approve / Reject actions for shell commands and tool calls.
@@ -170,6 +216,51 @@ That's it — talk, and Claude Code talks back. 🎧
 | `STT_CMD`      | _(none)_             | Whisper mode: shell command; `{file}` → recorded audio path; must print transcript to stdout |
 | `STT_STREAM_URL` | _(none)_           | Whisper-stream mode: local WebSocket transcriber URL, e.g. `ws://127.0.0.1:8910/listen` |
 | `STT_STREAM_CMD` | _(none)_           | Whisper-stream mode: local streaming subprocess command, e.g. `whisper-stream -m ~/models/ggml-base.bin` |
+| `VOICE_MODE_DEFAULT` | `1`            | Spoken answer style for voice sessions unless a session overrides `voiceMode` |
+| `VOICE_STYLE_PROMPT` | _(built-in)_   | The spoken-style instruction given to the agent (see [Voice mode](#voice-mode-spoken-answers)) |
+| `VOICE_STYLE_PROMPT_FILE` | _(none)_  | Read the instruction from a text file instead (wins over `VOICE_STYLE_PROMPT`) |
+
+Full list: [docs/configuration.md](docs/configuration.md).
+
+### Voice mode (spoken answers)
+
+When you are listening rather than reading (earbuds in, phone in a pocket),
+voice mode asks the agent to answer like a phone call: 1–4 short sentences, no
+code, paths, links or markdown read aloud, long detail written to a file
+instead, and in your language. It is **on by default for voice sessions**
+("Brief voice") and can be set per session with `voiceMode` (`true`, `false`,
+or `null` = follow the voice flag).
+
+- **Claude** gets the instruction through `--append-system-prompt` (also for
+  persistent live sessions); **Ollama** gets it as a system message; other
+  agents (Codex, Gemini, Aider, Antigravity) and the tmux/cloud runners get it
+  prepended to the prompt.
+- Independently of voice mode, everything spoken is first run through a
+  **speech filter** that drops code blocks, markdown markers, URLs and long
+  paths. The chat always shows the full, unfiltered reply.
+
+### Narrator (progress updates & spoken summaries)
+
+With a small, fast **summarizer model** — by default the `claude` CLI you are
+already logged in with (no API key, nothing to configure), or Anthropic
+Haiku (`ANTHROPIC_API_KEY`), any OpenAI-compatible endpoint (`SUMMARY_BASE_URL`), or
+a local/remote Ollama (`SUMMARY_OLLAMA_URL`) — voice sessions also get:
+
+- a one-sentence **progress update** every 30 s while the agent works
+  ("running the tests, two files edited"), never while you are talking;
+- a **1–2 sentence summary** of long final answers — say **"read the full
+  answer"** / **"tam cevabı oku"** to hear all of it;
+- a spoken **approval notice** ("api is waiting for your approval").
+
+Turn on the **voice agent** (`VOICE_AGENT=1` or the *Voice agent* switch) and
+the same model also routes what you say: *"stop, add validation, then
+continue"* (stops and re-sends in one step), *"run the tests in api"* (by
+session name; asks when unclear), *"what's web doing?"*, *"read the full
+answer"*. Commits, pushes and deletions are read back for a spoken yes first.
+
+Without a summarizer (or if it is unreachable) replies are read as they
+stream and utterances go straight to the session, as before. Each summary's added latency is logged. Details:
+[docs/configuration.md#narrator-progress-updates-and-spoken-summaries](docs/configuration.md#narrator-progress-updates-and-spoken-summaries).
 
 ### Optional: a shared access token
 

@@ -48,6 +48,179 @@ required — the defaults run a local, Claude-backed bridge on port 8787.
 | `SESSIONS_FILE` | _(none)_ | If set, sessions (name/agent/dir/mode/voice/runner plus agent continuity state) are saved here and restored on restart, e.g. `~/.voicebridge/sessions.json`. Unset = in-memory only. |
 | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` | _(none)_ | Enable real Web Push (OS notifications even when the app is closed). Generate with `node scripts/gen-vapid-keys.js` (needs the optional `web-push` dependency). |
 | `VAPID_SUBJECT` | `mailto:voicebridge@localhost` | Contact URI sent with push (a `mailto:` or `https:`). |
+| `VOICE_MODE_DEFAULT` | `1` | Whether voice sessions (the **Brief voice** toggle) get the spoken answer style when the session has no explicit `voiceMode`. `0`/`false`/`off` disables it unless a session opts in. |
+| `VOICE_STYLE_PROMPT` | _(built-in, see below)_ | The spoken-style instruction. Write `\n` for a newline in `.env`. |
+| `VOICE_STYLE_PROMPT_FILE` | _(none)_ | Path to a text file holding the instruction. Wins over `VOICE_STYLE_PROMPT`; re-read when the file changes (no restart needed). Falls back to `VOICE_STYLE_PROMPT` / the default if unreadable. |
+| `NARRATOR` | `1` | Spoken progress updates and final summaries for voice-mode sessions. `0` = Stage 1 behaviour only (filtered raw speech). |
+| `NARRATOR_INTERVAL_MS` | `30000` | How often a running turn's new tool activity is summarized into one spoken sentence. `0` disables progress updates. |
+| `NARRATOR_FINAL_SUMMARY` | `1` | Boil long final replies down to 1–2 spoken sentences. `0` = read the (filtered) reply. |
+| `NARRATOR_FINAL_MIN_CHARS` | `280` | Speakable replies up to this length are read as they are (no model call). |
+| `NARRATOR_LANG` | `en` | Language of the built-in spoken templates (`en`, `tr`): approval notices and "read the full answer" replies. Summaries follow the conversation's language. |
+| `NARRATOR_APPROVAL_TEXT` | _(template)_ | Override the approval notice; `{session}` and `{action}` are filled in, e.g. `{session} onayını bekliyor: {action}.` |
+| `NARRATOR_READ_FULL_PHRASES` | _(built-in)_ | `\|`-separated phrases that speak the last full reply instead of going to the agent. Default: "read the full answer", "full answer", "tam cevabı oku", "cevabın tamamını oku", … |
+| `NARRATOR_LOG` | `1` | Log each summarizer call with its added latency (`[narrator] final ok provider=… +812ms`). `0` silences it. |
+| `SUMMARY_PROVIDER` | `auto` | Summarizer model provider: `claude-cli` (the `claude` CLI already logged in on this machine — no API key; runs `claude -p --model haiku` from a temp dir), `anthropic`, `openai` (any OpenAI-compatible endpoint), `ollama`, `off`, or `auto` (Anthropic if `ANTHROPIC_API_KEY` is set, else OpenAI-compatible if `SUMMARY_BASE_URL` is set, else Ollama if `SUMMARY_OLLAMA_URL` is set, else the `claude` CLI if it is installed, else off). |
+| `SUMMARY_MODEL` | per provider | `haiku` (claude-cli alias), `claude-haiku-5-5` (Anthropic), `gpt-4o-mini` (OpenAI-compatible), `llama3.2` (Ollama). |
+| `ANTHROPIC_API_KEY` | _(none)_ | API key for the Anthropic summarizer. |
+| `SUMMARY_BASE_URL` | `https://api.openai.com/v1` | OpenAI-compatible base URL (`…/chat/completions` is appended), e.g. LM Studio, vLLM, OpenRouter. |
+| `SUMMARY_API_KEY` | _(none)_ | Bearer key for the OpenAI-compatible endpoint. |
+| `SUMMARY_OLLAMA_URL` | `OLLAMA_URL` | Ollama base URL for summaries — can be another machine, e.g. `http://macbook-b.tailnet:11434`. |
+| `SUMMARY_TIMEOUT_MS` | `6000` (`20000` for `claude-cli`) | Per-call timeout; on timeout the raw reply is read. |
+| `SUMMARY_COOLDOWN_MS` | `60000` | After a failed call, skip the summarizer (read raw replies) for this long. |
+| `VOICE_AGENT` | `0` | Turn on the voice agent (router) for voice-mode sessions. The web UI's **Voice agent** switch, or `"voiceAgent": true/false` on `POST /api/ask`, overrides it per request. Uses the summarizer model above. |
+
+## Voice mode
+
+Voice mode shapes the agent's answers for listening instead of reading.
+
+**Per-session setting** — `voiceMode` on a session:
+
+| Value | Effect |
+|-------|--------|
+| `null` (default) | Follow the session's `voice` flag (gated by `VOICE_MODE_DEFAULT`). |
+| `true` | Always use the spoken style, even in a typed session. |
+| `false` | Never use it, even in a voice session. |
+
+Set it at creation (`POST /api/sessions { ..., "voiceMode": true }`), later
+(`POST /api/sessions/:id { "voiceMode": false }`), or per turn on
+`POST /api/ask`. Sessions report `voiceMode` and the effective
+`voiceModeActive`; `/api/ask` responses carry `X-VB-Voice-Mode: 1|0`.
+
+**Default instruction** (override with `VOICE_STYLE_PROMPT` or `VOICE_STYLE_PROMPT_FILE`):
+
+> You are talking with the user over the phone: they are listening, not
+> reading. Answer like a spoken conversation, in 1 to 4 short sentences. Do not
+> read out code, file paths, links, or markdown. If the answer needs long
+> detail, write it to a file and only say which file you wrote it to. Answer in
+> the user's language.
+
+Example `.env` in Turkish:
+
+```
+VOICE_STYLE_PROMPT="Telefonda konuşur gibi cevap ver. 1–4 kısa cümle. Kod, dosya yolu, link, markdown okuma. Uzun detay gerekiyorsa bir dosyaya yaz ve sadece 'detayı şu dosyaya yazdım' de. Kullanıcının dilinde cevap ver."
+```
+
+**How each agent receives it:**
+
+| Agent / runner | Delivery |
+|----------------|----------|
+| Claude (local and persistent live) | `--append-system-prompt <instruction>`. A persistent live child is restarted (idle, same conversation) when the instruction or voice mode changes. |
+| Ollama | A `system` message on `/api/chat` for that turn (not stored in history). |
+| Codex, Gemini, Aider, Antigravity, tmux runner, cloud runner | Prepended to the prompt. |
+
+Slash commands (`/compact`, `/help`, …) are never prefixed.
+
+### Speech filter
+
+Every `/api/ask` stream also carries `speech` events
+(`{ "type": "speech", "text": "…" }`) next to the usual `delta` events: the
+same reply cut at sentence boundaries with fenced code blocks, markdown
+markers, table rules, HTML, URLs and long file paths (shortened to their file
+name) removed. Code fences split across many deltas are never spoken. The
+final `speech` tail is sent before `done`. Responses set `X-VB-Speech: 1` so
+clients know to speak `speech` events and only render `delta` text — the chat
+always shows the full reply. `POST /api/tts` (Piper) applies the same filter
+unless the body has `"raw": true`.
+
+## Narrator (progress updates and spoken summaries)
+
+For voice-mode sessions the narrator decides what you hear while you aren't
+looking at the screen. The chat always shows every `delta` unchanged.
+
+- **Progress** — while a turn runs, every `NARRATOR_INTERVAL_MS` (30 s) the
+  new tool activity (Claude's stream-json tool calls and failed tool results)
+  is summarized by the summarizer model into one sentence, e.g. *"Running the
+  tests; two files edited so far."* Nothing is said when nothing new happened,
+  and progress is never spoken while your mic is open.
+- **Final** — a long reply is replaced by a 1–2 sentence summary
+  (`{type:"narration", kind:"final"}`). Replies shorter than
+  `NARRATOR_FINAL_MIN_CHARS` are read as they are.
+- **Approvals** — a pending tool approval is announced at once
+  (`kind:"approval"`), e.g. *"api is waiting for your approval: git push."*
+- **Read the full answer** — saying/typing "read the full answer" or "tam
+  cevabı oku" speaks the session's last full reply (filtered) without sending
+  anything to the agent. `GET /api/sessions/:id/last-reply` returns it as text.
+
+**Fallback.** If no summarizer is configured, the model is unreachable,
+times out, refuses, or returns nothing, the narrator silently reads the raw
+(filtered) reply instead and skips the model for `SUMMARY_COOLDOWN_MS`.
+Cloud-runner sessions always use raw speech.
+
+**Latency.** Each summarizer call is logged with the time it added:
+
+```
+[narrator] progress ok provider=anthropic model=claude-haiku-5-5 +640ms
+[narrator] final ok provider=ollama model=llama3.2 +1210ms
+[narrator] final failed provider=ollama +6003ms (timeout); reading raw replies for 60s
+```
+
+`narration` events also carry `ms`. `GET /api/narrator` reports the current
+settings, summarizer status (provider, model, cooldown, last error) and whether
+the user is speaking.
+
+**Not talking over you.** The web UI sends `{type:"listening", active}` on
+`/ws` while the mic is open (or call `POST /api/listening {active}`); the flag
+expires after 60 s. Progress updates are dropped while it is set, and final
+summaries / approval notices wait until the mic closes.
+
+## Voice agent (router)
+
+With `VOICE_AGENT=1` (or the **Voice agent** switch in the web UI) a small
+model sits between your voice and the sessions. For each utterance it returns a
+plan of tool calls that the bridge executes:
+
+| Tool | Does |
+|------|------|
+| `send_to_session(session, text)` | Runs a turn. The session you are on streams back as usual; any other session runs in the background (its events still reach `/ws`): you hear "Sent to web.", then its approval notices and, when it finishes, a short result ("web finished: build passed.") on the session you are on. |
+| `stop_session(session)` | Interrupts the running turn (closes it; persistent live children are killed and resume the conversation next turn; tmux gets Esc/Ctrl-C). The interrupted stream ends with `{type:"done", stopped:true}`. |
+| `get_status(session)` | "api is working, for 2 minutes. Last step: Bash npm test." / "api is idle. Last answer: …" |
+| `read_full_answer(session)` | Speaks that session's last full reply. |
+| `list_sessions()` | "3 sessions: api, web, docs." |
+
+- **One step for "stop, add this, then continue"** — the plan is
+  `stop_session` + `send_to_session` with a combined instruction; the agent
+  keeps its conversation, so it can pick up where it left off.
+- **Sessions by name** — "run the tests in api" targets the session named
+  (or whose project folder is) *api*. If the name is unknown or matches more
+  than one session, it asks ("Which session? api, web.") instead of guessing.
+  Without a name, the session you are on is the target.
+- **Spoken confirmation** for risky instructions (commit, push, merge, rebase,
+  delete/remove, `rm -`, `reset --hard`, force, deploy, publish, and Turkish
+  equivalents such as *commitle, pushla, sil, kaldır, yayınla*) or when the
+  model flags one: *"I'll send this to api: commit and push the fix. Do you
+  confirm?"* Answer "yes / evet / onaylıyorum" or "no / hayır / iptal" (no
+  model call). Anything else drops the pending action. Confirmations expire
+  after 2 minutes.
+- **Busy session** — sending to a session that is still working, without
+  saying stop, asks: *"api is still working. Should I stop it and send: …?"*
+- The web UI lets you talk while a turn runs: in Talk mode, tap the orb while
+  it shows *Thinking…*.
+
+The model only produces a JSON plan, so any summarizer provider works
+(Anthropic, OpenAI-compatible, Ollama). **Off, or no usable plan** (no
+summarizer, timeout, unparseable output): the utterance goes to the current
+session unchanged — Stage 1–2 behaviour. Slash commands and "read the full
+answer" bypass the router. Each routing decision is logged with its latency:
+`[narrator] router ok provider=… +420ms` and `[voice-agent] plan=stop_session,send_to_session +455ms`.
+The `/api/ask` stream starts with `{type:"router", actions:[…], confirmed}`.
+
+**Summarizer examples**
+
+```
+# Nothing to set: with no key/URL configured, auto uses the claude CLI
+# you are already logged in with. To force it:
+SUMMARY_PROVIDER=claude-cli
+# Anthropic API (Haiku)
+ANTHROPIC_API_KEY=sk-ant-...
+# Local Ollama on another Mac on your tailnet
+SUMMARY_PROVIDER=ollama
+SUMMARY_OLLAMA_URL=http://macbook-b:11434
+SUMMARY_MODEL=llama3.2
+# Any OpenAI-compatible server
+SUMMARY_PROVIDER=openai
+SUMMARY_BASE_URL=http://127.0.0.1:1234/v1
+SUMMARY_MODEL=qwen2.5-7b-instruct
+```
 
 ## Web Push (notifications when the app is closed)
 
